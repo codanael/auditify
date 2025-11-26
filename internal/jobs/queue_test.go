@@ -51,38 +51,6 @@ func TestJobMessage_MarshalWithDateHint(t *testing.T) {
 	assert.Equal(t, dateHint, *decoded.DateHint)
 }
 
-func TestQueueConfig_Defaults(t *testing.T) {
-	config := QueueConfig{
-		Address: "localhost:6379",
-	}
-
-	assert.Equal(t, "localhost:6379", config.Address)
-	assert.Equal(t, time.Duration(0), config.VisibilityTimeout) // Will use default
-}
-
-// Note: Integration tests for Queue require a running Valkey instance
-// These tests verify the structure and serialization work correctly
-
-func TestQueueConstants(t *testing.T) {
-	assert.Equal(t, "auditify:jobs:pending", QueuePending)
-	assert.Equal(t, "auditify:jobs:processing", QueueProcessing)
-	assert.Equal(t, "auditify:job:", JobDataPrefix)
-}
-
-func TestDefaultTimeouts(t *testing.T) {
-	assert.Equal(t, 5*time.Minute, DefaultVisibilityTimeout)
-	assert.Equal(t, 30*time.Second, DefaultBlockTimeout)
-}
-
-// Mock-based tests for queue logic
-
-type mockJob struct {
-	ID        uuid.UUID
-	FilePath  string
-	Region    string
-	CreatedAt time.Time
-}
-
 func TestJobMessageValidation(t *testing.T) {
 	tests := []struct {
 		name     string

@@ -8,7 +8,6 @@ import (
 )
 
 // JobQueue defines the interface for job queue operations
-// This allows switching between different queue backends (Valkey, PostgreSQL, etc.)
 type JobQueue interface {
 	// Enqueue adds a job to the pending queue
 	Enqueue(ctx context.Context, job JobMessage) error
@@ -47,6 +46,5 @@ type JobQueue interface {
 	Close()
 }
 
-// Verify that both implementations satisfy the interface
-var _ JobQueue = (*Queue)(nil)
+// Verify that PostgresQueue satisfies the interface
 var _ JobQueue = (*PostgresQueue)(nil)

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -204,6 +205,22 @@ var osfFileIDs = map[string]string{
 	"FI-2019-12": "5eef777176ebd8016cce0dae",
 }
 
+// OSF year folder IDs for each country (used to navigate the folder structure)
+var osfYearFolderIDs = map[string]map[int]string{
+	"DE": {
+		2011: "5eece6ec145b1a010c52cc0f",
+		2012: "5eece6ee65982800fbcf18e8",
+		2013: "5eece6ef76ebd800fccd8780",
+		2014: "5eece6f176ebd80102cd8a63",
+		2015: "5eece6f2145b1a010c52cc12",
+		2016: "5eece6f476ebd80101cd7e15",
+		2017: "5eece6f576ebd80102cd8a6d",
+		2018: "5eece6f765982800fbcf18fb",
+		2019: "5eece6f976ebd800fccd8789",
+		2020: "5eef6c6d145b1a016953161d",
+	},
+}
+
 // Importer handles ENF data import operations
 type Importer struct {
 	db         *database.DB
@@ -233,24 +250,18 @@ func (imp *Importer) ImportJob(ctx context.Context, jobID uuid.UUID) error {
 		return err
 	}
 
-	// Build the OSF key
-	var osfKey string
-	if job.Month != nil {
-		osfKey = fmt.Sprintf("%s-%d-%02d", job.Country, job.Year, *job.Month)
-	} else {
-		// For now, only support monthly imports
+	if job.Month == nil {
 		return fmt.Errorf("full year imports not yet supported")
 	}
 
-	fileID, ok := osfFileIDs[osfKey]
-	if !ok {
-		err := fmt.Errorf("no OSF file ID for %s", osfKey)
+	// Find download URL dynamically from OSF API
+	downloadURL, err := imp.findOSFDownloadURL(job.Country, job.Year, *job.Month)
+	if err != nil {
 		imp.db.UpdateImportJobStatus(ctx, jobID, "failed", 0, err.Error())
 		return err
 	}
 
 	// Download the file
-	downloadURL := fmt.Sprintf("https://osf.io/download/%s/", fileID)
 	resp, err := imp.httpClient.Get(downloadURL)
 	if err != nil {
 		err = fmt.Errorf("failed to download: %w", err)
@@ -478,4 +489,88 @@ func GetAvailableDatasets() []string {
 		datasets = append(datasets, key)
 	}
 	return datasets
+}
+
+// osfFolderResponse represents the OSF API response for folder listings
+type osfFolderResponse struct {
+	Data []struct {
+		ID         string `json:"id"`
+		Attributes struct {
+			Name string `json:"name"`
+		} `json:"attributes"`
+		Links struct {
+			Download string `json:"download"`
+		} `json:"links"`
+	} `json:"data"`
+}
+
+// findOSFDownloadURL dynamically looks up the download URL from OSF API
+func (imp *Importer) findOSFDownloadURL(country string, year, month int) (string, error) {
+	// Get the year folder ID for this country
+	yearFolders, ok := osfYearFolderIDs[country]
+	if !ok {
+		return "", fmt.Errorf("no OSF folder mapping for country %s", country)
+	}
+
+	yearFolderID, ok := yearFolders[year]
+	if !ok {
+		return "", fmt.Errorf("no OSF folder for %s year %d", country, year)
+	}
+
+	// List the year folder contents to find the month folder
+	monthFolderURL := fmt.Sprintf("https://api.osf.io/v2/nodes/m43tg/files/osfstorage/%s/", yearFolderID)
+	resp, err := imp.httpClient.Get(monthFolderURL)
+	if err != nil {
+		return "", fmt.Errorf("failed to list year folder: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var yearContents osfFolderResponse
+	if err := decodeJSON(resp.Body, &yearContents); err != nil {
+		return "", fmt.Errorf("failed to parse year folder response: %w", err)
+	}
+
+	// Find the month folder (format: "01", "02", etc.)
+	monthStr := fmt.Sprintf("%02d", month)
+	var monthFolderID string
+	for _, item := range yearContents.Data {
+		if item.Attributes.Name == monthStr {
+			monthFolderID = item.ID
+			break
+		}
+	}
+
+	if monthFolderID == "" {
+		return "", fmt.Errorf("no folder found for %s-%d-%02d", country, year, month)
+	}
+
+	// List the month folder contents to find the CSV zip file
+	fileListURL := fmt.Sprintf("https://api.osf.io/v2/nodes/m43tg/files/osfstorage/%s/", monthFolderID)
+	resp2, err := imp.httpClient.Get(fileListURL)
+	if err != nil {
+		return "", fmt.Errorf("failed to list month folder: %w", err)
+	}
+	defer resp2.Body.Close()
+
+	var monthContents osfFolderResponse
+	if err := decodeJSON(resp2.Body, &monthContents); err != nil {
+		return "", fmt.Errorf("failed to parse month folder response: %w", err)
+	}
+
+	// Find the CSV zip file
+	for _, item := range monthContents.Data {
+		if strings.HasSuffix(strings.ToLower(item.Attributes.Name), ".csv.zip") {
+			if item.Links.Download != "" {
+				return item.Links.Download, nil
+			}
+		}
+	}
+
+	return "", fmt.Errorf("no CSV zip file found for %s-%d-%02d", country, year, month)
+}
+
+// decodeJSON decodes JSON from a reader
+func decodeJSON(r io.Reader, v interface{}) error {
+	decoder := json.NewDecoder(r)
+	return decoder.Decode(v)
 }

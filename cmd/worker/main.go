@@ -17,8 +17,6 @@ func main() {
 
 	// Load configuration from environment
 	databaseURL := getEnv("DATABASE_URL", "postgres://auditify:auditify@localhost:5432/auditify?sslmode=disable")
-	queueBackend := getEnv("QUEUE_BACKEND", "postgres") // "postgres" or "valkey"
-	valkeyURL := getEnv("VALKEY_URL", "localhost:6379")
 	concurrency := getEnvInt("WORKER_CONCURRENCY", 4)
 	region := getEnv("GRID_REGION", "CE")
 	workerID := getEnv("WORKER_ID", "")
@@ -37,26 +35,11 @@ func main() {
 		log.Fatalf("Failed to run migrations: %v", err)
 	}
 
-	// Initialize job queue based on configuration
-	var queue jobs.JobQueue
-	switch queueBackend {
-	case "valkey", "redis":
-		log.Println("Connecting to Valkey queue...")
-		valkeyQueue, err := jobs.NewQueue(ctx, jobs.QueueConfig{
-			Address: valkeyURL,
-		})
-		if err != nil {
-			log.Fatalf("Failed to connect to Valkey: %v", err)
-		}
-		queue = valkeyQueue
-	case "postgres", "pg":
-		log.Println("Using PostgreSQL-based queue...")
-		queue = jobs.NewPostgresQueue(db.Pool(), jobs.PostgresQueueConfig{
-			WorkerID: workerID,
-		})
-	default:
-		log.Fatalf("Unknown queue backend: %s (use 'postgres' or 'valkey')", queueBackend)
-	}
+	// Initialize job queue
+	log.Println("Initializing PostgreSQL-based queue...")
+	queue := jobs.NewPostgresQueue(db.Pool(), jobs.PostgresQueueConfig{
+		WorkerID: workerID,
+	})
 	defer queue.Close()
 
 	// Create worker config
