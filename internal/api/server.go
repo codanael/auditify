@@ -30,11 +30,11 @@ type Server struct {
 	config *Config
 	router *gin.Engine
 	db     *database.DB
-	queue  *jobs.Queue
+	queue  jobs.JobQueue
 }
 
 // NewServer creates a new API server instance
-func NewServer(cfg *Config, db *database.DB, queue *jobs.Queue) (*Server, error) {
+func NewServer(cfg *Config, db *database.DB, queue jobs.JobQueue) (*Server, error) {
 	if cfg.MaxFileSize == 0 {
 		cfg.MaxFileSize = 100 * 1024 * 1024 // 100MB default
 	}
@@ -70,9 +70,6 @@ func (s *Server) Run() error {
 func (s *Server) Close() error {
 	if s.queue != nil {
 		s.queue.Close()
-	}
-	if s.db != nil {
-		s.db.Close()
 	}
 	return nil
 }

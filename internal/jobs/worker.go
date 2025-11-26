@@ -33,7 +33,7 @@ func DefaultWorkerConfig() WorkerConfig {
 // Worker processes ENF analysis jobs from the queue
 type Worker struct {
 	config    WorkerConfig
-	queue     *Queue
+	queue     JobQueue
 	db        *database.DB
 	extractor *enf.Extractor
 	matcher   *enf.Matcher
@@ -44,7 +44,7 @@ type Worker struct {
 }
 
 // NewWorker creates a new worker instance
-func NewWorker(queue *Queue, db *database.DB, config WorkerConfig) (*Worker, error) {
+func NewWorker(queue JobQueue, db *database.DB, config WorkerConfig) (*Worker, error) {
 	if config.Concurrency < 1 {
 		config.Concurrency = 1
 	}

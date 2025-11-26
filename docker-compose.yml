@@ -7,6 +7,8 @@ services:
     environment:
       - PORT=8080
       - DATABASE_URL=postgres://auditify:auditify@postgres:5432/auditify?sslmode=disable
+      # Queue backend: "postgres" (default, no external deps) or "valkey" (Redis-compatible)
+      - QUEUE_BACKEND=${QUEUE_BACKEND:-postgres}
       - VALKEY_URL=valkey:6379
       - UPLOAD_DIR=/app/uploads
       # API Keys - generate secure keys for production!
@@ -15,8 +17,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      valkey:
-        condition: service_started
     volumes:
       - uploads:/app/uploads
     restart: unless-stopped
@@ -31,6 +31,8 @@ services:
     command: worker
     environment:
       - DATABASE_URL=postgres://auditify:auditify@postgres:5432/auditify?sslmode=disable
+      # Queue backend: "postgres" (default, no external deps) or "valkey" (Redis-compatible)
+      - QUEUE_BACKEND=${QUEUE_BACKEND:-postgres}
       - VALKEY_URL=valkey:6379
       - UPLOAD_DIR=/app/uploads
       - WORKER_CONCURRENCY=4
@@ -38,8 +40,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      valkey:
-        condition: service_started
     volumes:
       - uploads:/app/uploads
     restart: unless-stopped
@@ -59,19 +59,20 @@ services:
       retries: 5
     restart: unless-stopped
 
-  valkey:
-    image: valkey/valkey:8-alpine
-    command: valkey-server --appendonly yes
-    volumes:
-      - valkeydata:/data
-    healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
+  # Optional: Only needed if QUEUE_BACKEND=valkey
+  # valkey:
+  #   image: valkey/valkey:8-alpine
+  #   command: valkey-server --appendonly yes
+  #   volumes:
+  #     - valkeydata:/data
+  #   healthcheck:
+  #     test: ["CMD", "valkey-cli", "ping"]
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 5
+  #   restart: unless-stopped
 
 volumes:
   pgdata:
   uploads:
-  valkeydata:
+  # valkeydata:
