@@ -10,32 +10,62 @@ import (
 	"time"
 
 	"github.com/auditify/auditify/internal/api"
+	"github.com/auditify/auditify/internal/database"
+	"github.com/auditify/auditify/internal/jobs"
 )
 
 func main() {
+	ctx := context.Background()
+
 	// Load configuration from environment
-	cfg := &api.Config{
-		Port:        getEnv("PORT", "8080"),
-		DatabaseURL: getEnv("DATABASE_URL", "postgres://auditify:auditify@localhost:5432/auditify?sslmode=disable"),
-		ValkeyURL:   getEnv("VALKEY_URL", "localhost:6379"),
-		UploadDir:   getEnv("UPLOAD_DIR", "./uploads"),
+	port := getEnv("PORT", "8080")
+	databaseURL := getEnv("DATABASE_URL", "postgres://auditify:auditify@localhost:5432/auditify?sslmode=disable")
+	valkeyURL := getEnv("VALKEY_URL", "localhost:6379")
+	uploadDir := getEnv("UPLOAD_DIR", "./uploads")
+
+	// Connect to database
+	log.Println("Connecting to database...")
+	db, err := database.New(ctx, databaseURL)
+	if err != nil {
+		log.Fatalf("Failed to connect to database: %v", err)
+	}
+	defer db.Close()
+
+	// Run migrations
+	log.Println("Running database migrations...")
+	if err := db.Migrate(ctx); err != nil {
+		log.Fatalf("Failed to run migrations: %v", err)
 	}
 
-	// Create upload directory if it doesn't exist
-	if err := os.MkdirAll(cfg.UploadDir, 0755); err != nil {
-		log.Fatalf("Failed to create upload directory: %v", err)
+	// Connect to Valkey queue
+	log.Println("Connecting to Valkey queue...")
+	queue, err := jobs.NewQueue(ctx, jobs.QueueConfig{
+		Address: valkeyURL,
+	})
+	if err != nil {
+		log.Fatalf("Failed to connect to Valkey: %v", err)
+	}
+	defer queue.Close()
+
+	// Create API config
+	cfg := &api.Config{
+		Port:      port,
+		UploadDir: uploadDir,
 	}
 
 	// Initialize server
-	server, err := api.NewServer(cfg)
+	server, err := api.NewServer(cfg, db, queue)
 	if err != nil {
 		log.Fatalf("Failed to create server: %v", err)
 	}
 
 	// Start server in goroutine
 	httpServer := &http.Server{
-		Addr:    ":" + cfg.Port,
-		Handler: server.Router(),
+		Addr:         ":" + cfg.Port,
+		Handler:      server.Router(),
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 60 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	}
 
 	go func() {

@@ -52,6 +52,11 @@ func (db *DB) Close() {
 	}
 }
 
+// Ping checks the database connection
+func (db *DB) Ping(ctx context.Context) error {
+	return db.pool.Ping(ctx)
+}
+
 // Pool returns the underlying connection pool
 func (db *DB) Pool() *pgxpool.Pool {
 	return db.pool
