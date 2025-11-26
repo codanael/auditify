@@ -49,6 +49,11 @@ func NewExtractor(config ExtractorConfig) *Extractor {
 	return &Extractor{config: config}
 }
 
+// NominalFrequency returns the configured nominal grid frequency
+func (e *Extractor) NominalFrequency() float64 {
+	return e.config.NominalFrequency
+}
+
 // ExtractFromAudio extracts the ENF trace from audio data
 func (e *Extractor) ExtractFromAudio(audioData *audio.AudioData) (*models.ENFTrace, error) {
 	if audioData == nil || len(audioData.Samples) == 0 {

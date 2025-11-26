@@ -5,47 +5,97 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
+	"github.com/auditify/auditify/internal/database"
 	"github.com/auditify/auditify/internal/jobs"
 )
 
 func main() {
+	ctx := context.Background()
+
 	// Load configuration from environment
-	cfg := &jobs.WorkerConfig{
-		DatabaseURL: getEnv("DATABASE_URL", "postgres://auditify:auditify@localhost:5432/auditify?sslmode=disable"),
-		ValkeyURL:   getEnv("VALKEY_URL", "localhost:6379"),
-		UploadDir:   getEnv("UPLOAD_DIR", "./uploads"),
-		Concurrency: 4,
+	databaseURL := getEnv("DATABASE_URL", "postgres://auditify:auditify@localhost:5432/auditify?sslmode=disable")
+	valkeyURL := getEnv("VALKEY_URL", "localhost:6379")
+	concurrency := getEnvInt("WORKER_CONCURRENCY", 4)
+	region := getEnv("GRID_REGION", "CE")
+
+	// Connect to database
+	log.Println("Connecting to database...")
+	db, err := database.New(ctx, databaseURL)
+	if err != nil {
+		log.Fatalf("Failed to connect to database: %v", err)
+	}
+	defer db.Close()
+
+	// Run migrations
+	log.Println("Running database migrations...")
+	if err := db.Migrate(ctx); err != nil {
+		log.Fatalf("Failed to run migrations: %v", err)
 	}
 
+	// Connect to Valkey queue
+	log.Println("Connecting to Valkey queue...")
+	queue, err := jobs.NewQueue(ctx, jobs.QueueConfig{
+		Address: valkeyURL,
+	})
+	if err != nil {
+		log.Fatalf("Failed to connect to Valkey: %v", err)
+	}
+	defer queue.Close()
+
+	// Create worker config
+	config := jobs.DefaultWorkerConfig()
+	config.Concurrency = concurrency
+	config.Region = region
+
 	// Initialize worker
-	worker, err := jobs.NewWorker(cfg)
+	log.Println("Initializing ENF analysis worker...")
+	worker, err := jobs.NewWorker(queue, db, config)
 	if err != nil {
 		log.Fatalf("Failed to create worker: %v", err)
+	}
+	defer worker.Close()
+
+	// Recover any stale jobs from previous runs
+	log.Println("Recovering stale jobs...")
+	recovered, err := worker.RecoverStaleJobs(ctx)
+	if err != nil {
+		log.Printf("Warning: Failed to recover stale jobs: %v", err)
+	} else if recovered > 0 {
+		log.Printf("Recovered %d stale jobs", recovered)
 	}
 
 	// Create cancellable context
 	ctx, cancel := context.WithCancel(context.Background())
 
 	// Start worker in goroutine
+	errCh := make(chan error, 1)
 	go func() {
-		log.Println("Starting ENF analysis worker...")
-		if err := worker.Start(ctx); err != nil {
-			log.Printf("Worker error: %v", err)
-		}
+		log.Printf("Starting ENF analysis worker with %d goroutines...", config.Concurrency)
+		errCh <- worker.Start(ctx)
 	}()
 
 	// Graceful shutdown
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+
+	select {
+	case <-quit:
+		log.Println("Received shutdown signal...")
+	case err := <-errCh:
+		if err != nil && err != context.Canceled {
+			log.Printf("Worker error: %v", err)
+		}
+	}
 
 	log.Println("Shutting down worker...")
 	cancel()
 
-	if err := worker.Close(); err != nil {
-		log.Printf("Error closing worker resources: %v", err)
+	// Wait for worker to finish
+	if err := <-errCh; err != nil && err != context.Canceled {
+		log.Printf("Worker shutdown error: %v", err)
 	}
 
 	log.Println("Worker exited")
@@ -54,6 +104,15 @@ func main() {
 func getEnv(key, defaultValue string) string {
 	if value, exists := os.LookupEnv(key); exists {
 		return value
+	}
+	return defaultValue
+}
+
+func getEnvInt(key string, defaultValue int) int {
+	if value, exists := os.LookupEnv(key); exists {
+		if i, err := strconv.Atoi(value); err == nil {
+			return i
+		}
 	}
 	return defaultValue
 }
