@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -237,16 +235,10 @@ func (w *Worker) processJob(ctx context.Context, job *JobMessage) error {
 	return nil
 }
 
-// loadAudioFile loads and decodes an audio file
+// loadAudioFile loads and decodes an audio or video file
 func (w *Worker) loadAudioFile(filePath string) (*audio.AudioData, error) {
-	ext := strings.ToLower(filepath.Ext(filePath))
-
-	switch ext {
-	case ".wav", ".mp3":
-		return audio.DecodeFile(filePath)
-	default:
-		return nil, fmt.Errorf("unsupported audio format: %s", ext)
-	}
+	// Use DecodeMediaFile which handles both audio and video
+	return audio.DecodeMediaFile(filePath)
 }
 
 // convertMatchResult converts the internal match result to the API model

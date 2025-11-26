@@ -24,9 +24,11 @@ RUN CGO_ENABLED=1 GOOS=linux go build -ldflags="-s -w" -o worker ./cmd/worker
 FROM debian:bookworm-slim
 
 # Install runtime dependencies
+# FFmpeg is needed for video-to-audio extraction
 RUN apt-get update && apt-get install -y \
     libfftw3-double3 \
     ca-certificates \
+    ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -r -u 1000 auditify
 

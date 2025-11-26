@@ -199,10 +199,10 @@ func (s *Server) handleCreateJob(c *gin.Context) {
 
 	// Validate file extension
 	ext := strings.ToLower(filepath.Ext(header.Filename))
-	if !isValidAudioExtension(ext) {
+	if !isValidMediaExtension(ext) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "invalid file type",
-			"details": "Supported formats: .wav, .mp3",
+			"details": "Supported formats: Audio (.wav, .mp3), Video (.mp4, .avi, .mkv, .mov, .webm)",
 		})
 		return
 	}
@@ -572,14 +572,21 @@ func (s *Server) handleGetStats(c *gin.Context) {
 
 // Helper functions
 
-func isValidAudioExtension(ext string) bool {
-	validExts := []string{".wav", ".mp3"}
-	for _, v := range validExts {
-		if ext == v {
-			return true
-		}
+func isValidMediaExtension(ext string) bool {
+	// Audio formats
+	audioExts := map[string]bool{".wav": true, ".mp3": true}
+	// Video formats
+	videoExts := map[string]bool{
+		".mp4": true, ".avi": true, ".mkv": true, ".mov": true,
+		".webm": true, ".flv": true, ".wmv": true, ".m4v": true,
+		".3gp": true, ".mpeg": true, ".mpg": true,
 	}
-	return false
+	return audioExts[ext] || videoExts[ext]
+}
+
+// Deprecated: use isValidMediaExtension
+func isValidAudioExtension(ext string) bool {
+	return isValidMediaExtension(ext)
 }
 
 func isValidRegion(region string) bool {
