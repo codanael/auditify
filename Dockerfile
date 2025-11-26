@@ -25,7 +25,7 @@ FROM debian:bookworm-slim
 
 # Install runtime dependencies
 RUN apt-get update && apt-get install -y \
-    libfftw3-3 \
+    libfftw3-double3 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -r -u 1000 auditify
