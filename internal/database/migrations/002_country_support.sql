@@ -69,17 +69,22 @@ CREATE TABLE IF NOT EXISTS enf_import_jobs (
 
 CREATE INDEX IF NOT EXISTS idx_import_jobs_status ON enf_import_jobs(status);
 
--- Insert known data sources
-INSERT INTO enf_data_sources (source_id, display_name, country, grid_region, base_url, format, resolution_seconds, nominal_frequency, available_from) VALUES
-    ('transnetbw', 'TransnetBW (Germany)', 'DE', 'CE', 'https://osf.io', 'osf_csv', 1, 50, '2011-01-01'),
-    ('rte', 'RTE (France)', 'FR', 'CE', 'https://osf.io', 'osf_csv', 10, 50, '2014-01-01'),
-    ('swissgrid', 'Swissgrid (Switzerland)', 'CH', 'CE', 'https://osf.io', 'osf_csv', 1, 50, '2011-01-01'),
-    ('nationalgrid', 'National Grid (UK)', 'GB', 'GB', 'https://osf.io', 'osf_csv', 1, 50, '2014-01-01'),
-    ('fingrid', 'Fingrid (Finland)', 'FI', 'Nordic', 'https://osf.io', 'osf_csv', 1, 50, '2015-01-01'),
-    ('statnett', 'Statnett (Norway)', 'NO', 'Nordic', 'https://osf.io', 'osf_csv', 1, 50, '2015-01-01')
+-- Insert known data sources (with accurate dates from power-grid-frequency.org)
+INSERT INTO enf_data_sources (source_id, display_name, country, grid_region, base_url, format, resolution_seconds, nominal_frequency, available_from, available_to) VALUES
+    ('transnetbw', 'TransnetBW (Germany)', 'DE', 'CE', 'https://osf.io', 'osf_csv', 1, 50, '2011-07-01', '2020-03-31'),
+    ('rte', 'RTE (France)', 'FR', 'CE', 'https://osf.io', 'osf_csv', 10, 50, '2014-10-01', '2020-05-31'),
+    ('nationalgrid', 'National Grid ESO (UK)', 'GB', 'GB', 'https://osf.io', 'osf_csv', 1, 50, '2014-01-01', '2019-12-31'),
+    ('fingrid', 'Fingrid (Finland)', 'FI', 'Nordic', 'https://osf.io', 'osf_csv', 0.1, 50, '2015-01-01', '2019-12-31'),
+    ('eirgrid', 'EirGrid (Ireland)', 'IE', 'GB', 'https://osf.io', 'osf_csv', 0.1, 50, '2014-01-01', '2017-12-31'),
+    ('energinet_ce', 'Energinet (Denmark CE)', 'DK', 'CE', 'https://osf.io', 'osf_csv', 0.5, 50, '2018-01-01', '2019-12-31'),
+    ('energinet_nordic', 'Energinet (Denmark Nordic)', 'DK', 'Nordic', 'https://osf.io', 'osf_csv', 1, 50, '2018-01-01', '2019-12-31'),
+    ('svk', 'Svenska Kraftnät (Sweden)', 'SE', 'Nordic', 'https://osf.io', 'osf_csv', 0.02, 50, '2020-01-01', '2020-12-31')
 ON CONFLICT (source_id) DO UPDATE SET
     display_name = EXCLUDED.display_name,
     base_url = EXCLUDED.base_url,
+    resolution_seconds = EXCLUDED.resolution_seconds,
+    available_from = EXCLUDED.available_from,
+    available_to = EXCLUDED.available_to,
     updated_at = NOW();
 
 -- Update existing enf_reference records (assume German data if source is TransnetBW)
