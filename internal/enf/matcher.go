@@ -3,6 +3,7 @@ package enf
 import (
 	"context"
 	"errors"
+	"log"
 	"math"
 	"sort"
 	"time"
@@ -27,9 +28,9 @@ func DefaultMatchConfig() MatchConfig {
 	return MatchConfig{
 		Region:           "CE",
 		SearchWindow:     365 * 24 * time.Hour, // 1 year
-		MinCorrelation:   0.5,
+		MinCorrelation:   0.4,                  // Lowered to catch more candidates
 		MaxAlternatives:  5,
-		CoarseResolution: time.Hour,
+		CoarseResolution: 15 * time.Minute, // Finer coarse resolution
 		FineResolution:   time.Second,
 	}
 }
@@ -166,6 +167,10 @@ func (m *Matcher) coarseSearch(ctx context.Context, trace *models.ENFTrace, star
 		return nil, nil
 	}
 
+	// Debug logging
+	log.Printf("[Matcher] Coarse search: %d ref points, %d trace points, range %s to %s",
+		len(refs), len(trace.Frequencies), start.Format(time.RFC3339), end.Format(time.RFC3339))
+
 	// Build reference signal
 	refSignal := make([]float64, len(refs))
 	refTimes := make([]time.Time, len(refs))
@@ -212,6 +217,11 @@ func (m *Matcher) coarseSearch(ctx context.Context, trace *models.ENFTrace, star
 	maxCandidates := 20
 	if len(candidates) > maxCandidates {
 		candidates = candidates[:maxCandidates]
+	}
+
+	log.Printf("[Matcher] Coarse search found %d candidates above threshold %.2f", len(candidates), m.config.MinCorrelation)
+	if len(candidates) > 0 {
+		log.Printf("[Matcher] Best coarse candidate: corr=%.4f at %s", candidates[0].Correlation, candidates[0].Timestamp.Format(time.RFC3339))
 	}
 
 	return candidates, nil
