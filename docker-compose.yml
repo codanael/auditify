@@ -1,0 +1,55 @@
+services:
+  api:
+    build: .
+    command: api
+    ports:
+      - "8080:8080"
+    environment:
+      - DATABASE_URL=postgres://auditify:auditify@postgres:5432/auditify?sslmode=disable
+      - VALKEY_URL=valkey:6379
+      - UPLOAD_DIR=/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_started
+    volumes:
+      - uploads:/app/uploads
+
+  worker:
+    build: .
+    command: worker
+    environment:
+      - DATABASE_URL=postgres://auditify:auditify@postgres:5432/auditify?sslmode=disable
+      - VALKEY_URL=valkey:6379
+      - UPLOAD_DIR=/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_started
+    volumes:
+      - uploads:/app/uploads
+
+  postgres:
+    image: postgres:18
+    environment:
+      - POSTGRES_USER=auditify
+      - POSTGRES_PASSWORD=auditify
+      - POSTGRES_DB=auditify
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U auditify"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    ports:
+      - "6379:6379"
+
+volumes:
+  pgdata:
+  uploads:
