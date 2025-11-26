@@ -1,0 +1,37 @@
+# Git
+.git
+.gitignore
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# Build artifacts
+/api
+/worker
+*.exe
+*.test
+
+# Test data
+*_test.go
+testdata/
+
+# Documentation
+*.md
+!go.md
+
+# Docker
+Dockerfile*
+docker-compose*.yml
+.dockerignore
+
+# Local configuration
+.env
+.env.*
+
+# OS files
+.DS_Store
+Thumbs.db
