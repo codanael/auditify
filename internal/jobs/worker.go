@@ -227,11 +227,8 @@ func (w *Worker) loadAudioFile(filePath string) (*audio.AudioData, error) {
 	ext := strings.ToLower(filepath.Ext(filePath))
 
 	switch ext {
-	case ".wav":
+	case ".wav", ".mp3":
 		return audio.DecodeFile(filePath)
-	case ".mp3":
-		// MP3 support will be added later
-		return nil, errors.New("MP3 support not yet implemented")
 	default:
 		return nil, fmt.Errorf("unsupported audio format: %s", ext)
 	}

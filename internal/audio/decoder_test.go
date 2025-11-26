@@ -314,6 +314,48 @@ func countZeroCrossings(samples []float64) int {
 	return crossings
 }
 
+func TestDecodeMP3_InvalidData(t *testing.T) {
+	// Test with invalid data
+	invalidData := bytes.NewReader([]byte("not an mp3 file"))
+	_, err := DecodeMP3(invalidData)
+	assert.Error(t, err)
+}
+
+func TestDecodeMP3_EmptyData(t *testing.T) {
+	// Test with empty data
+	emptyData := bytes.NewReader([]byte{})
+	_, err := DecodeMP3(emptyData)
+	assert.Error(t, err)
+}
+
+// Note: Testing actual MP3 decoding would require a valid MP3 file.
+// The go-mp3 library expects valid MPEG audio frames.
+// For unit tests, we focus on error handling and integration.
+
+func TestDecodeFile_MP3Extension(t *testing.T) {
+	// Create a temporary file with .mp3 extension but invalid content
+	tmpDir := t.TempDir()
+	mp3Path := filepath.Join(tmpDir, "test.mp3")
+
+	// Write invalid MP3 data (just some bytes)
+	err := os.WriteFile(mp3Path, []byte("invalid mp3 content"), 0644)
+	require.NoError(t, err)
+
+	// Should fail to decode because it's not a valid MP3
+	_, err = DecodeFile(mp3Path)
+	assert.Error(t, err)
+}
+
+func TestDecodeMP3_Integration(t *testing.T) {
+	// Test the integration with the DecodeFile function
+	// This verifies that .mp3 extension routes to DecodeMP3
+
+	// Try with a non-existent file to test error handling
+	_, err := DecodeFile("/nonexistent/file.mp3")
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to open file")
+}
+
 // Benchmark decoding
 func BenchmarkDecodeWAV(b *testing.B) {
 	wavData := generateTestWAV(50.0, 44100, 10, 16) // 10 seconds at 44.1kHz

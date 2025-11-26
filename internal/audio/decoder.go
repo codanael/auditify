@@ -1,6 +1,7 @@
 package audio
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/go-audio/audio"
 	"github.com/go-audio/wav"
+	"github.com/hajimehoshi/go-mp3"
 )
 
 // AudioData represents decoded audio samples
@@ -40,10 +42,72 @@ func DecodeFile(path string) (*AudioData, error) {
 	case ".wav":
 		return DecodeWAV(f)
 	case ".mp3":
-		return nil, errors.New("MP3 support not yet implemented")
+		return DecodeMP3(f)
 	default:
 		return nil, fmt.Errorf("unsupported audio format: %s", ext)
 	}
+}
+
+// DecodeMP3 decodes an MP3 file from a reader
+func DecodeMP3(r io.Reader) (*AudioData, error) {
+	decoder, err := mp3.NewDecoder(r)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create MP3 decoder: %w", err)
+	}
+
+	// MP3 decoder outputs 16-bit signed PCM, stereo, at sample rate from header
+	sampleRate := decoder.SampleRate()
+	channels := 2 // MP3 decoder always outputs stereo
+
+	// Read all PCM data
+	// The decoder outputs interleaved 16-bit stereo samples (4 bytes per sample pair)
+	var pcmData []byte
+	buf := make([]byte, 32768)
+	for {
+		n, err := decoder.Read(buf)
+		if n > 0 {
+			pcmData = append(pcmData, buf[:n]...)
+		}
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return nil, fmt.Errorf("failed to decode MP3: %w", err)
+		}
+	}
+
+	if len(pcmData) == 0 {
+		return nil, errors.New("empty MP3 file or no audio data")
+	}
+
+	// Convert 16-bit PCM to float64
+	// PCM data is interleaved stereo: L, R, L, R, ...
+	// Each sample is 2 bytes (int16), so 4 bytes per stereo sample pair
+	numSamples := len(pcmData) / 4 // Total stereo sample pairs
+	samples := make([]float64, numSamples*2)
+
+	for i := 0; i < numSamples; i++ {
+		offset := i * 4
+		// Left channel (little-endian int16)
+		left := int16(binary.LittleEndian.Uint16(pcmData[offset : offset+2]))
+		// Right channel
+		right := int16(binary.LittleEndian.Uint16(pcmData[offset+2 : offset+4]))
+
+		samples[i*2] = float64(left) / 32768.0
+		samples[i*2+1] = float64(right) / 32768.0
+	}
+
+	// Convert to mono
+	monoSamples := toMono(samples, channels)
+
+	duration := float64(len(monoSamples)) / float64(sampleRate)
+
+	return &AudioData{
+		Samples:    monoSamples,
+		SampleRate: sampleRate,
+		Channels:   1,
+		Duration:   duration,
+	}, nil
 }
 
 // DecodeWAV decodes a WAV file from a reader
