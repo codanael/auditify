@@ -18,15 +18,16 @@ const (
 
 // Job represents an ENF analysis job
 type Job struct {
-	ID          uuid.UUID   `json:"id"`
-	Status      JobStatus   `json:"status"`
-	FilePath    string      `json:"file_path"`
-	Region      string      `json:"region"`
-	DateHint    *time.Time  `json:"date_hint,omitempty"`
-	CreatedAt   time.Time   `json:"created_at"`
-	CompletedAt *time.Time  `json:"completed_at,omitempty"`
+	ID          uuid.UUID    `json:"id"`
+	Status      JobStatus    `json:"status"`
+	FilePath    string       `json:"file_path"`
+	Region      string       `json:"region"`
+	Country     string       `json:"country,omitempty"` // ISO 3166-1 alpha-2 country hint
+	DateHint    *time.Time   `json:"date_hint,omitempty"`
+	CreatedAt   time.Time    `json:"created_at"`
+	CompletedAt *time.Time   `json:"completed_at,omitempty"`
 	Result      *MatchResult `json:"result,omitempty"`
-	Error       string      `json:"error,omitempty"`
+	Error       string       `json:"error,omitempty"`
 }
 
 // MatchResult contains the ENF matching results

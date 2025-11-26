@@ -22,6 +22,7 @@ type Config struct {
 	Port        string
 	UploadDir   string
 	MaxFileSize int64 // Maximum upload size in bytes
+	Auth        *AuthConfig
 }
 
 // Server represents the API server
@@ -80,22 +81,46 @@ func (s *Server) setupRoutes() {
 	// Set max multipart memory
 	s.router.MaxMultipartMemory = s.config.MaxFileSize
 
-	// Health check
+	// Setup default auth config if not provided
+	authCfg := s.config.Auth
+	if authCfg == nil {
+		authCfg = &AuthConfig{AllowUnauthenticated: true}
+	}
+
+	// Apply auth middleware globally (extracts API key, sets auth level)
+	s.router.Use(AuthMiddleware(authCfg))
+
+	// Health check (no auth required)
 	s.router.GET("/health", s.handleHealth)
 
 	// API v1 routes
 	v1 := s.router.Group("/api/v1")
 	{
-		// Jobs endpoints
-		v1.POST("/jobs", s.handleCreateJob)
-		v1.GET("/jobs", s.handleListJobs)
-		v1.GET("/jobs/:id", s.handleGetJob)
-		v1.GET("/jobs/:id/enf", s.handleGetJobENF)
-		v1.DELETE("/jobs/:id", s.handleDeleteJob)
-
-		// Info endpoints
+		// Public info endpoints (no auth required)
 		v1.GET("/regions", s.handleListRegions)
-		v1.GET("/stats", s.handleGetStats)
+		v1.GET("/sources", s.handleListSources)
+
+		// Client endpoints (require at least client auth)
+		client := v1.Group("")
+		client.Use(RequireAuth())
+		{
+			client.POST("/jobs", s.handleCreateJob)
+			client.GET("/jobs", s.handleListJobs)
+			client.GET("/jobs/:id", s.handleGetJob)
+			client.GET("/jobs/:id/enf", s.handleGetJobENF)
+			client.DELETE("/jobs/:id", s.handleDeleteJob)
+			client.GET("/stats", s.handleGetStats)
+		}
+
+		// Admin endpoints (require admin auth)
+		admin := v1.Group("/admin")
+		admin.Use(RequireAdmin())
+		{
+			admin.GET("/sources", s.handleAdminListSources)
+			admin.POST("/import", s.handleImportENF)
+			admin.GET("/import/:id", s.handleGetImportStatus)
+			admin.GET("/data/stats", s.handleDataStats)
+		}
 	}
 }
 
@@ -136,16 +161,18 @@ func (s *Server) handleHealth(c *gin.Context) {
 // CreateJobRequest represents the request body for creating a job
 type CreateJobRequest struct {
 	Region   string  `form:"region"`    // Grid region (CE, GB)
+	Country  string  `form:"country"`   // ISO 3166-1 alpha-2 country code (DE, FR, GB, etc.)
 	DateHint *string `form:"date_hint"` // Optional date hint in RFC3339 format
 }
 
 // CreateJobResponse represents the response after creating a job
 type CreateJobResponse struct {
-	ID        uuid.UUID         `json:"id"`
-	Status    models.JobStatus  `json:"status"`
-	Region    string            `json:"region"`
-	CreatedAt time.Time         `json:"created_at"`
-	DateHint  *time.Time        `json:"date_hint,omitempty"`
+	ID        uuid.UUID        `json:"id"`
+	Status    models.JobStatus `json:"status"`
+	Region    string           `json:"region"`
+	Country   string           `json:"country,omitempty"`
+	CreatedAt time.Time        `json:"created_at"`
+	DateHint  *time.Time       `json:"date_hint,omitempty"`
 }
 
 // handleCreateJob handles POST /api/v1/jobs
@@ -186,6 +213,16 @@ func (s *Server) handleCreateJob(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error":   "invalid region",
 			"details": "Supported regions: CE (Continental Europe), GB (Great Britain)",
+		})
+		return
+	}
+
+	// Parse country hint (optional, ISO 3166-1 alpha-2)
+	country := strings.ToUpper(c.PostForm("country"))
+	if country != "" && !isValidCountry(country) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "invalid country",
+			"details": "Country must be ISO 3166-1 alpha-2 code (e.g., DE, FR, GB, CH)",
 		})
 		return
 	}
@@ -233,6 +270,7 @@ func (s *Server) handleCreateJob(c *gin.Context) {
 		Status:    models.JobStatusPending,
 		FilePath:  filePath,
 		Region:    region,
+		Country:   country,
 		DateHint:  dateHint,
 		CreatedAt: time.Now().UTC(),
 	}
@@ -259,6 +297,7 @@ func (s *Server) handleCreateJob(c *gin.Context) {
 		ID:        jobID,
 		FilePath:  filePath,
 		Region:    region,
+		Country:   country,
 		DateHint:  dateHintStr,
 		CreatedAt: job.CreatedAt,
 	}
@@ -275,6 +314,7 @@ func (s *Server) handleCreateJob(c *gin.Context) {
 		ID:        job.ID,
 		Status:    job.Status,
 		Region:    job.Region,
+		Country:   job.Country,
 		CreatedAt: job.CreatedAt,
 		DateHint:  job.DateHint,
 	})
@@ -285,6 +325,7 @@ type JobResponse struct {
 	ID          uuid.UUID           `json:"id"`
 	Status      models.JobStatus    `json:"status"`
 	Region      string              `json:"region"`
+	Country     string              `json:"country,omitempty"`
 	CreatedAt   time.Time           `json:"created_at"`
 	CompletedAt *time.Time          `json:"completed_at,omitempty"`
 	DateHint    *time.Time          `json:"date_hint,omitempty"`
@@ -315,6 +356,7 @@ func (s *Server) handleGetJob(c *gin.Context) {
 		ID:          job.ID,
 		Status:      job.Status,
 		Region:      job.Region,
+		Country:     job.Country,
 		CreatedAt:   job.CreatedAt,
 		CompletedAt: job.CompletedAt,
 		DateHint:    job.DateHint,
@@ -363,6 +405,7 @@ func (s *Server) handleListJobs(c *gin.Context) {
 			ID:          job.ID,
 			Status:      job.Status,
 			Region:      job.Region,
+			Country:     job.Country,
 			CreatedAt:   job.CreatedAt,
 			CompletedAt: job.CompletedAt,
 			DateHint:    job.DateHint,
@@ -562,4 +605,167 @@ func isValidStatus(status models.JobStatus) bool {
 		}
 	}
 	return false
+}
+
+func isValidCountry(country string) bool {
+	// ISO 3166-1 alpha-2 codes for supported countries
+	validCountries := []string{"DE", "FR", "GB", "CH", "FI", "NO", "NL", "AT", "BE", "ES", "IT", "PL"}
+	for _, v := range validCountries {
+		if country == v {
+			return true
+		}
+	}
+	return false
+}
+
+// DataSourceInfo represents a data source in API responses
+type DataSourceInfo struct {
+	ID          string  `json:"id"`
+	Name        string  `json:"name"`
+	Country     string  `json:"country"`
+	Region      string  `json:"region"`
+	Resolution  int     `json:"resolution_seconds"`
+	AvailFrom   *string `json:"available_from,omitempty"`
+	AvailTo     *string `json:"available_to,omitempty"`
+}
+
+// handleListSources handles GET /api/v1/sources (public)
+func (s *Server) handleListSources(c *gin.Context) {
+	ctx := c.Request.Context()
+	sources, err := s.db.ListDataSources(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list sources"})
+		return
+	}
+
+	response := make([]DataSourceInfo, 0, len(sources))
+	for _, src := range sources {
+		if !src.Enabled {
+			continue
+		}
+		info := DataSourceInfo{
+			ID:         src.SourceID,
+			Name:       src.DisplayName,
+			Country:    src.Country,
+			Region:     src.GridRegion,
+			Resolution: src.ResolutionSecs,
+		}
+		if src.AvailableFrom != nil {
+			s := src.AvailableFrom.Format("2006-01-02")
+			info.AvailFrom = &s
+		}
+		response = append(response, info)
+	}
+
+	c.JSON(http.StatusOK, gin.H{"sources": response})
+}
+
+// handleAdminListSources handles GET /api/v1/admin/sources (admin)
+func (s *Server) handleAdminListSources(c *gin.Context) {
+	ctx := c.Request.Context()
+	sources, err := s.db.ListDataSources(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to list sources"})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"sources": sources})
+}
+
+// ImportRequest represents a request to import ENF data
+type ImportRequest struct {
+	SourceID string `json:"source_id" binding:"required"` // e.g., "transnetbw", "rte"
+	Country  string `json:"country" binding:"required"`   // ISO 3166-1 alpha-2
+	Year     int    `json:"year" binding:"required"`
+	Month    *int   `json:"month,omitempty"` // Optional, imports full year if not specified
+}
+
+// handleImportENF handles POST /api/v1/admin/import
+func (s *Server) handleImportENF(c *gin.Context) {
+	var req ImportRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "invalid request",
+			"details": err.Error(),
+		})
+		return
+	}
+
+	// Validate year
+	if req.Year < 2010 || req.Year > 2030 {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "invalid year",
+			"details": "Year must be between 2010 and 2030",
+		})
+		return
+	}
+
+	// Validate month if provided
+	if req.Month != nil && (*req.Month < 1 || *req.Month > 12) {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error":   "invalid month",
+			"details": "Month must be between 1 and 12",
+		})
+		return
+	}
+
+	ctx := c.Request.Context()
+
+	// Create import job
+	importJob, err := s.db.CreateImportJob(ctx, req.SourceID, req.Country, req.Year, req.Month)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error":   "failed to create import job",
+			"details": err.Error(),
+		})
+		return
+	}
+
+	// Enqueue for background processing
+	if err := s.queue.EnqueueImport(ctx, importJob.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{
+			"error": "failed to queue import job",
+		})
+		return
+	}
+
+	c.JSON(http.StatusAccepted, gin.H{
+		"id":        importJob.ID,
+		"source_id": importJob.SourceID,
+		"country":   importJob.Country,
+		"year":      importJob.Year,
+		"month":     importJob.Month,
+		"status":    importJob.Status,
+	})
+}
+
+// handleGetImportStatus handles GET /api/v1/admin/import/:id
+func (s *Server) handleGetImportStatus(c *gin.Context) {
+	idStr := c.Param("id")
+	importID, err := uuid.Parse(idStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid import ID"})
+		return
+	}
+
+	job, err := s.db.GetImportJob(c.Request.Context(), importID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "import job not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, job)
+}
+
+// handleDataStats handles GET /api/v1/admin/data/stats
+func (s *Server) handleDataStats(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	stats, err := s.db.GetENFDataStats(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to get stats"})
+		return
+	}
+
+	c.JSON(http.StatusOK, stats)
 }

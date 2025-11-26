@@ -14,6 +14,7 @@ import (
 // MatchConfig holds configuration for ENF matching
 type MatchConfig struct {
 	Region           string        // Grid region to search ("CE", "GB")
+	Country          string        // Country filter (optional, e.g., "FR", "DE")
 	SearchWindow     time.Duration // Time window to search (default: 1 year)
 	MinCorrelation   float64       // Minimum correlation to consider a match
 	MaxAlternatives  int           // Maximum number of alternative matches to return
@@ -44,6 +45,16 @@ func NewMatcher(db *database.DB, config MatchConfig) *Matcher {
 	return &Matcher{
 		db:     db,
 		config: config,
+	}
+}
+
+// WithCountry returns a new matcher with the country filter set
+func (m *Matcher) WithCountry(country string) *Matcher {
+	newConfig := m.config
+	newConfig.Country = country
+	return &Matcher{
+		db:     m.db,
+		config: newConfig,
 	}
 }
 
@@ -139,8 +150,14 @@ func (m *Matcher) FindMatch(ctx context.Context, trace *models.ENFTrace, hint *t
 func (m *Matcher) coarseSearch(ctx context.Context, trace *models.ENFTrace, start, end time.Time) ([]Match, error) {
 	var candidates []Match
 
-	// Get reference data
-	refs, err := m.db.GetENFRange(ctx, m.config.Region, start, end)
+	// Get reference data (filtered by country if specified)
+	var refs []database.ENFReference
+	var err error
+	if m.config.Country != "" {
+		refs, err = m.db.GetENFRangeByCountry(ctx, m.config.Region, m.config.Country, start, end)
+	} else {
+		refs, err = m.db.GetENFRange(ctx, m.config.Region, start, end)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -209,8 +226,14 @@ func (m *Matcher) fineSearch(ctx context.Context, trace *models.ENFTrace, coarse
 		windowStart := candidate.Timestamp.Add(-m.config.CoarseResolution)
 		windowEnd := candidate.Timestamp.Add(m.config.CoarseResolution)
 
-		// Get fine-resolution reference data
-		refs, err := m.db.GetENFRange(ctx, m.config.Region, windowStart, windowEnd)
+		// Get fine-resolution reference data (filtered by country if specified)
+		var refs []database.ENFReference
+		var err error
+		if m.config.Country != "" {
+			refs, err = m.db.GetENFRangeByCountry(ctx, m.config.Region, m.config.Country, windowStart, windowEnd)
+		} else {
+			refs, err = m.db.GetENFRange(ctx, m.config.Region, windowStart, windowEnd)
+		}
 		if err != nil {
 			continue
 		}

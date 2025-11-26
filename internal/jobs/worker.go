@@ -39,6 +39,7 @@ type Worker struct {
 	db        *database.DB
 	extractor *enf.Extractor
 	matcher   *enf.Matcher
+	importer  *enf.Importer
 
 	wg     sync.WaitGroup
 	stopCh chan struct{}
@@ -64,12 +65,16 @@ func NewWorker(queue *Queue, db *database.DB, config WorkerConfig) (*Worker, err
 	}
 	matcher := enf.NewMatcher(db, matcherConfig)
 
+	// Create ENF importer
+	importer := enf.NewImporter(db)
+
 	return &Worker{
 		config:    config,
 		queue:     queue,
 		db:        db,
 		extractor: extractor,
 		matcher:   matcher,
+		importer:  importer,
 		stopCh:    make(chan struct{}),
 	}, nil
 }
@@ -78,11 +83,15 @@ func NewWorker(queue *Queue, db *database.DB, config WorkerConfig) (*Worker, err
 func (w *Worker) Start(ctx context.Context) error {
 	log.Printf("Starting %d worker goroutines", w.config.Concurrency)
 
-	// Start worker goroutines
+	// Start worker goroutines for analysis jobs
 	for i := 0; i < w.config.Concurrency; i++ {
 		w.wg.Add(1)
 		go w.workerLoop(ctx, i)
 	}
+
+	// Start a single goroutine for import jobs (they're slow/rare)
+	w.wg.Add(1)
+	go w.importWorkerLoop(ctx)
 
 	// Wait for context cancellation
 	<-ctx.Done()
@@ -205,8 +214,14 @@ func (w *Worker) processJob(ctx context.Context, job *JobMessage) error {
 		}
 	}
 
+	// Use country-specific matcher if country is specified
+	matcher := w.matcher
+	if job.Country != "" {
+		matcher = w.matcher.WithCountry(job.Country)
+	}
+
 	// Find match against reference database
-	matchResult, err := w.matcher.FindMatch(ctx, trace, dateHint)
+	matchResult, err := matcher.FindMatch(ctx, trace, dateHint)
 	if err != nil {
 		return fmt.Errorf("failed to find match: %w", err)
 	}
@@ -266,4 +281,53 @@ func (w *Worker) convertMatchResult(match *enf.MatchResult, region string) *mode
 // This should be called on worker startup
 func (w *Worker) RecoverStaleJobs(ctx context.Context) (int, error) {
 	return w.queue.RecoverStaleJobs(ctx)
+}
+
+// importWorkerLoop processes ENF data import jobs
+func (w *Worker) importWorkerLoop(ctx context.Context) {
+	defer w.wg.Done()
+
+	log.Println("[Import Worker] Started")
+
+	for {
+		select {
+		case <-ctx.Done():
+			log.Println("[Import Worker] Context cancelled, stopping")
+			return
+		case <-w.stopCh:
+			log.Println("[Import Worker] Stop signal received, stopping")
+			return
+		default:
+		}
+
+		// Try to get an import job from the queue
+		importID, err := w.queue.DequeueImport(ctx, w.config.PollTimeout)
+		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				return
+			}
+			log.Printf("[Import Worker] Error dequeuing import job: %v", err)
+			time.Sleep(time.Second)
+			continue
+		}
+
+		if importID == nil {
+			// No job available, continue polling
+			continue
+		}
+
+		log.Printf("[Import Worker] Processing import job %s", importID)
+
+		// Process the import job
+		if err := w.importer.ImportJob(ctx, *importID); err != nil {
+			log.Printf("[Import Worker] Import job %s failed: %v", importID, err)
+		} else {
+			log.Printf("[Import Worker] Import job %s completed successfully", importID)
+		}
+
+		// Remove from processing queue
+		if err := w.queue.CompleteImport(ctx, *importID); err != nil {
+			log.Printf("[Import Worker] Failed to complete import in queue: %v", err)
+		}
+	}
 }

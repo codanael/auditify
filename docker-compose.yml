@@ -9,6 +9,9 @@ services:
       - DATABASE_URL=postgres://auditify:auditify@postgres:5432/auditify?sslmode=disable
       - VALKEY_URL=valkey:6379
       - UPLOAD_DIR=/app/uploads
+      # API Keys - generate secure keys for production!
+      - ADMIN_API_KEYS=${ADMIN_API_KEYS:-admin-dev-key-change-in-production}
+      - CLIENT_API_KEYS=${CLIENT_API_KEYS:-client-dev-key-change-in-production}
     depends_on:
       postgres:
         condition: service_healthy

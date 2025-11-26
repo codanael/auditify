@@ -138,11 +138,12 @@ func (db *DB) Migrate(ctx context.Context) error {
 
 // ENFReference represents a single ENF measurement
 type ENFReference struct {
-	ID          int64
-	Timestamp   time.Time
+	ID           int64
+	Timestamp    time.Time
 	FrequencyMHz int
-	GridRegion  string
-	Source      string
+	GridRegion   string
+	Source       string
+	Country      string
 }
 
 // InsertENFBatch inserts a batch of ENF reference data

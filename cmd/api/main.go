@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +23,10 @@ func main() {
 	databaseURL := getEnv("DATABASE_URL", "postgres://auditify:auditify@localhost:5432/auditify?sslmode=disable")
 	valkeyURL := getEnv("VALKEY_URL", "localhost:6379")
 	uploadDir := getEnv("UPLOAD_DIR", "./uploads")
+
+	// Load auth configuration
+	adminKeys := getEnvList("ADMIN_API_KEYS")
+	clientKeys := getEnvList("CLIENT_API_KEYS")
 
 	// Connect to database
 	log.Println("Connecting to database...")
@@ -51,6 +56,11 @@ func main() {
 	cfg := &api.Config{
 		Port:      port,
 		UploadDir: uploadDir,
+		Auth: &api.AuthConfig{
+			AdminKeys:            adminKeys,
+			ClientKeys:           clientKeys,
+			AllowUnauthenticated: len(adminKeys) == 0 && len(clientKeys) == 0, // Allow unauthenticated if no keys configured
+		},
 	}
 
 	// Initialize server
@@ -101,4 +111,20 @@ func getEnv(key, defaultValue string) string {
 		return value
 	}
 	return defaultValue
+}
+
+func getEnvList(key string) []string {
+	value := os.Getenv(key)
+	if value == "" {
+		return nil
+	}
+	// Split by comma and trim whitespace
+	var result []string
+	for _, v := range strings.Split(value, ",") {
+		v = strings.TrimSpace(v)
+		if v != "" {
+			result = append(result, v)
+		}
+	}
+	return result
 }

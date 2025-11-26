@@ -12,8 +12,8 @@ import (
 // CreateJob creates a new analysis job
 func (db *DB) CreateJob(ctx context.Context, job *models.Job) error {
 	_, err := db.pool.Exec(ctx, `
-		INSERT INTO analysis_jobs (id, status, file_path, file_name, file_size, grid_region, date_hint, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO analysis_jobs (id, status, file_path, file_name, file_size, grid_region, country_hint, date_hint, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 	`,
 		job.ID,
 		job.Status,
@@ -21,10 +21,19 @@ func (db *DB) CreateJob(ctx context.Context, job *models.Job) error {
 		"", // file_name - can be added later
 		0,  // file_size - can be added later
 		job.Region,
+		nullIfEmpty(job.Country),
 		job.DateHint,
 		job.CreatedAt,
 	)
 	return err
+}
+
+// nullIfEmpty returns nil if the string is empty
+func nullIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // GetJob retrieves a job by ID
@@ -34,9 +43,10 @@ func (db *DB) GetJob(ctx context.Context, id uuid.UUID) (*models.Job, error) {
 	var dateHint *time.Time
 	var completedAt *time.Time
 	var errorStr *string
+	var countryHint *string
 
 	err := db.pool.QueryRow(ctx, `
-		SELECT id, status, file_path, grid_region, date_hint, created_at, completed_at, result, error
+		SELECT id, status, file_path, grid_region, country_hint, date_hint, created_at, completed_at, result, error
 		FROM analysis_jobs
 		WHERE id = $1
 	`, id).Scan(
@@ -44,6 +54,7 @@ func (db *DB) GetJob(ctx context.Context, id uuid.UUID) (*models.Job, error) {
 		&job.Status,
 		&job.FilePath,
 		&job.Region,
+		&countryHint,
 		&dateHint,
 		&job.CreatedAt,
 		&completedAt,
@@ -58,6 +69,9 @@ func (db *DB) GetJob(ctx context.Context, id uuid.UUID) (*models.Job, error) {
 	job.CompletedAt = completedAt
 	if errorStr != nil {
 		job.Error = *errorStr
+	}
+	if countryHint != nil {
+		job.Country = *countryHint
 	}
 
 	// Parse result JSON if present
@@ -120,7 +134,7 @@ func (db *DB) DeleteJob(ctx context.Context, id uuid.UUID) error {
 // ListJobs retrieves jobs with optional filtering
 func (db *DB) ListJobs(ctx context.Context, status *models.JobStatus, limit, offset int) ([]models.Job, error) {
 	query := `
-		SELECT id, status, file_path, grid_region, date_hint, created_at, completed_at, result, error
+		SELECT id, status, file_path, grid_region, country_hint, date_hint, created_at, completed_at, result, error
 		FROM analysis_jobs
 	`
 	args := []interface{}{}
@@ -149,12 +163,14 @@ func (db *DB) ListJobs(ctx context.Context, status *models.JobStatus, limit, off
 		var dateHint *time.Time
 		var completedAt *time.Time
 		var errorStr *string
+		var countryHint *string
 
 		err := rows.Scan(
 			&job.ID,
 			&job.Status,
 			&job.FilePath,
 			&job.Region,
+			&countryHint,
 			&dateHint,
 			&job.CreatedAt,
 			&completedAt,
@@ -169,6 +185,9 @@ func (db *DB) ListJobs(ctx context.Context, status *models.JobStatus, limit, off
 		job.CompletedAt = completedAt
 		if errorStr != nil {
 			job.Error = *errorStr
+		}
+		if countryHint != nil {
+			job.Country = *countryHint
 		}
 		if len(resultJSON) > 0 {
 			var result models.MatchResult

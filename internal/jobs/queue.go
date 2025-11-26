@@ -16,8 +16,13 @@ const (
 	QueuePending    = "auditify:jobs:pending"
 	QueueProcessing = "auditify:jobs:processing"
 
+	// Import queue names
+	QueueImportPending    = "auditify:imports:pending"
+	QueueImportProcessing = "auditify:imports:processing"
+
 	// Key prefixes
-	JobDataPrefix = "auditify:job:"
+	JobDataPrefix    = "auditify:job:"
+	ImportDataPrefix = "auditify:import:"
 
 	// Default timeouts
 	DefaultVisibilityTimeout = 5 * time.Minute
@@ -72,8 +77,14 @@ type JobMessage struct {
 	ID        uuid.UUID `json:"id"`
 	FilePath  string    `json:"file_path"`
 	Region    string    `json:"region"`
+	Country   string    `json:"country,omitempty"`
 	DateHint  *string   `json:"date_hint,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+// ImportMessage represents an import job in the queue
+type ImportMessage struct {
+	ID uuid.UUID `json:"id"`
 }
 
 // Enqueue adds a job to the pending queue
@@ -248,4 +259,55 @@ func (q *Queue) RecoverStaleJobs(ctx context.Context) (int, error) {
 	}
 
 	return recovered, nil
+}
+
+// EnqueueImport adds an import job to the import queue
+func (q *Queue) EnqueueImport(ctx context.Context, importID uuid.UUID) error {
+	// Add to import pending queue
+	if err := q.client.Do(ctx, q.client.B().Lpush().Key(QueueImportPending).Element(importID.String()).Build()).Error(); err != nil {
+		return fmt.Errorf("failed to enqueue import: %w", err)
+	}
+	return nil
+}
+
+// DequeueImport retrieves an import job from the import queue (blocking)
+func (q *Queue) DequeueImport(ctx context.Context, timeout time.Duration) (*uuid.UUID, error) {
+	if timeout == 0 {
+		timeout = DefaultBlockTimeout
+	}
+
+	result := q.client.Do(ctx, q.client.B().Brpoplpush().Source(QueueImportPending).Destination(QueueImportProcessing).Timeout(float64(timeout.Seconds())).Build())
+
+	if err := result.Error(); err != nil {
+		if errors.Is(err, valkey.Nil) {
+			return nil, nil // No job available
+		}
+		return nil, fmt.Errorf("failed to dequeue import: %w", err)
+	}
+
+	importIDStr, err := result.ToString()
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse import ID: %w", err)
+	}
+
+	importID, err := uuid.Parse(importIDStr)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse import UUID: %w", err)
+	}
+
+	return &importID, nil
+}
+
+// CompleteImport marks an import job as completed
+func (q *Queue) CompleteImport(ctx context.Context, importID uuid.UUID) error {
+	return q.client.Do(ctx, q.client.B().Lrem().Key(QueueImportProcessing).Count(1).Element(importID.String()).Build()).Error()
+}
+
+// GetImportQueueLength returns the number of import jobs pending
+func (q *Queue) GetImportQueueLength(ctx context.Context) (int64, error) {
+	result := q.client.Do(ctx, q.client.B().Llen().Key(QueueImportPending).Build())
+	if err := result.Error(); err != nil {
+		return 0, err
+	}
+	return result.ToInt64()
 }
